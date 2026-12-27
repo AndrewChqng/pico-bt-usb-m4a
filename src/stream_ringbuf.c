@@ -112,20 +112,29 @@ static void pop_or_silence(uint8_t out_frame[AAC_FIXED_FRAME_BYTES]) {
 }
 
 void stream_ringbuf_prepare_mdat_access(uint32_t mdat_sector_idx, uint32_t now_ms) {
-    uint32_t had_read = __atomic_exchange_n(&g_has_host_read, 1U, __ATOMIC_ACQ_REL);
-    uint32_t prev_ms  = __atomic_exchange_n(&g_last_host_read_ms, now_ms, __ATOMIC_ACQ_REL);
-    bool idle_flush   = (had_read != 0U) && ((uint32_t)(now_ms - prev_ms) > AAC_HOST_IDLE_FLUSH_MS);
-    bool ovf_flush    = (__atomic_exchange_n(&g_overflow_flag, 0U, __ATOMIC_ACQ_REL) != 0U);
+    uint32_t had_read  = __atomic_exchange_n(&g_has_host_read, 1U, __ATOMIC_ACQ_REL);
+    uint32_t prev_ms   = __atomic_exchange_n(&g_last_host_read_ms, now_ms, __ATOMIC_ACQ_REL);
+    bool first_read    = (had_read == 0U);
+    bool idle_flush    = (!first_read) && ((uint32_t)(now_ms - prev_ms) > AAC_HOST_IDLE_FLUSH_MS);
+    bool ovf_flush     = (__atomic_exchange_n(&g_overflow_flag, 0U, __ATOMIC_ACQ_REL) != 0U);
+    uint32_t win       = GROUP_CACHE_SLOTS * AAC_GROUP_SECTORS;
+    bool true_seek     = g_has_last_sector &&
+                         ((mdat_sector_idx + win) < g_last_mdat_sector ||
+                          mdat_sector_idx > (g_last_mdat_sector + win));
 
-    if (idle_flush || ovf_flush) {
+    if (ovf_flush || idle_flush) {
+        /* Drop frozen/stale ring buffer completely after overflow or >1.5s host stop */
+        trim_consumer_queue_to(0U);
+        /* Preserve in-flight group cache on exact sequential resume so straddling frame isn't torn */
+        if (!g_has_last_sector || mdat_sector_idx != (g_last_mdat_sector + 1U)) {
+            invalidate_cache();
+        }
+    } else if (first_read || true_seek) {
+        /* Discard moov-parse or seek backlog while keeping up to 1 group (~93 ms) ready */
         trim_consumer_queue_to(AAC_LATENCY_TRIM_TARGET_FRAMES);
         invalidate_cache();
     }
 
-    if (g_has_last_sector &&
-        (mdat_sector_idx + (GROUP_CACHE_SLOTS * AAC_GROUP_SECTORS)) < g_last_mdat_sector) {
-        invalidate_cache();
-    }
     g_has_last_sector  = true;
     g_last_mdat_sector = mdat_sector_idx;
 }
@@ -184,7 +193,7 @@ bool stream_ringbuf_is_host_actively_reading(uint32_t now_ms) {
         return false;
     }
     uint32_t last = __atomic_load_n(&g_last_host_read_ms, __ATOMIC_ACQUIRE);
-    return (uint32_t)(now_ms - last) < 250U;
+    return (uint32_t)(now_ms - last) < 600U;
 }
 
 void stream_ringbuf_get_stats(stream_stats_t *out) {

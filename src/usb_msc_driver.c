@@ -141,8 +141,8 @@ int32_t tud_msc_read10_cb(uint8_t lun, uint32_t lba, uint32_t offset,
                 (uint64_t)needed * (uint64_t)USB_FRAME_WAIT_STREAMING_MS * 1000ULL;
             g_next_idle_frame_us = now_us + (uint64_t)USB_FRAME_WAIT_IDLE_US;
         } else {
-            if (g_next_idle_frame_us < now_us ||
-                (g_next_idle_frame_us - now_us) > 250000ULL) {
+            if (now_us > (g_next_idle_frame_us + 100000ULL) ||
+                g_next_idle_frame_us > (now_us + 250000ULL)) {
                 g_next_idle_frame_us = now_us;
             }
             g_next_idle_frame_us += (uint64_t)needed * (uint64_t)USB_FRAME_WAIT_IDLE_US;
@@ -164,7 +164,7 @@ int32_t tud_msc_read10_cb(uint8_t lun, uint32_t lba, uint32_t offset,
         return 0;
     }
 
-    if (have_frames) {
+    if (needed > 0U && have_frames) {
         g_next_idle_frame_us = now_us + (uint64_t)USB_FRAME_WAIT_IDLE_US;
     }
 

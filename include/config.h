@@ -36,9 +36,9 @@
 
 /* Ring Buffer, Latency Trimming & USB Read Pacing */
 #define AAC_RINGBUF_CAPACITY_FRAMES     64U     /* Power of 2: 64 * 896B = 56 KB (~1.49s max buffer) */
-#define AAC_LATENCY_TRIM_HIGH_FRAMES    10U     /* Trim queue when buffered depth exceeds ~232 ms */
-#define AAC_LATENCY_TRIM_TARGET_FRAMES  3U      /* Target depth after trim (~70 ms jitter cushion) */
-#define AAC_HOST_IDLE_FLUSH_MS          350U    /* Flush stale buffer after host read pause */
+#define AAC_LATENCY_TRIM_HIGH_FRAMES    44U     /* Trim queue when buffered depth exceeds ~1.02 s */
+#define AAC_LATENCY_TRIM_TARGET_FRAMES  4U      /* Target depth after trim (1 group / ~93 ms cushion) */
+#define AAC_HOST_IDLE_FLUSH_MS          1500U   /* Flush stale buffer after host read pause */
 #define USB_FRAME_WAIT_STREAMING_MS     160U    /* Absorb phone BT RF burst jitter during active streaming */
 #define USB_FRAME_WAIT_IDLE_US          23220U  /* Exact 1.000x real-time pacing (1024 / 44100 s) when idle */
 #define USB_MAX_CBW_WAIT_MS             4500U   /* Allow full 120 KiB READ(10) CBW (3.185 s) without silence cutoff */

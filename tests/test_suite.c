@@ -287,42 +287,56 @@ static void test_ringbuf_lazy_cache_and_trimming(void) {
     }
     assert(stream_ringbuf_available_frames() == 0U);
 
-    /* High-water latency trim (> 10 -> 3 frames on new group) */
+    /* High-water latency trim (> 44 -> 4 frames on new group) */
     uint8_t dummy[AAC_FIXED_FRAME_BYTES];
     memset(dummy, 0x11, sizeof(dummy));
-    for (uint32_t i = 0; i < 25U; i++) {
+    for (uint32_t i = 0; i < 50U; i++) {
         assert(stream_ringbuf_push_frame(dummy));
     }
-    assert(stream_ringbuf_available_frames() == 25U);
+    assert(stream_ringbuf_available_frames() == 50U);
     stream_ringbuf_prepare_mdat_access(AAC_GROUP_SECTORS, 1100U);
     uint8_t sec[DISK_SECTOR_BYTES];
     stream_ringbuf_read_mdat_sector(AAC_GROUP_SECTORS, sec);
     /* Trimmed to target, then popped 1 frame for sector phase 0 */
     assert(stream_ringbuf_available_frames() == (AAC_LATENCY_TRIM_TARGET_FRAMES - 1U));
 
-    /* Idle gap flush (> AAC_HOST_IDLE_FLUSH_MS) */
+    /* Chunked sequential pause mid-group (500 ms < 1500 ms) must NOT flush or tear cache */
     for (uint32_t i = 0; i < 12U; i++) {
         assert(stream_ringbuf_push_frame(dummy));
     }
-    assert(stream_ringbuf_available_frames() == (AAC_LATENCY_TRIM_TARGET_FRAMES - 1U + 12U));
-    assert(stream_ringbuf_is_host_actively_reading(1200U));
-    assert(!stream_ringbuf_is_host_actively_reading(1500U));
-    stream_ringbuf_prepare_mdat_access(AAC_GROUP_SECTORS + 1U, 1100U + AAC_HOST_IDLE_FLUSH_MS + 50U);
+    uint32_t expected_after_push = (AAC_LATENCY_TRIM_TARGET_FRAMES - 1U) + 12U;
+    assert(stream_ringbuf_available_frames() == expected_after_push);
+    assert(stream_ringbuf_is_host_actively_reading(1500U));
+    assert(!stream_ringbuf_is_host_actively_reading(1800U));
+    stream_ringbuf_prepare_mdat_access(AAC_GROUP_SECTORS + 1U, 1600U);
+    assert(stream_ringbuf_available_frames() == expected_after_push);
+    assert(stream_ringbuf_frames_needed_for_sector(AAC_GROUP_SECTORS + 1U) == 1U);
+
+    /* True seek discards backlog down to AAC_LATENCY_TRIM_TARGET_FRAMES (4) */
+    stream_ringbuf_prepare_mdat_access(AAC_GROUP_SECTORS + 100U, 1700U);
     assert(stream_ringbuf_available_frames() == AAC_LATENCY_TRIM_TARGET_FRAMES);
 
-    /* Overflow flag recovery */
+    /* Idle gap flush (> AAC_HOST_IDLE_FLUSH_MS = 1500 ms) drops stale frames completely */
+    for (uint32_t i = 0; i < 12U; i++) {
+        assert(stream_ringbuf_push_frame(dummy));
+    }
+    assert(stream_ringbuf_available_frames() == (AAC_LATENCY_TRIM_TARGET_FRAMES + 12U));
+    stream_ringbuf_prepare_mdat_access(AAC_GROUP_SECTORS + 101U, 1700U + AAC_HOST_IDLE_FLUSH_MS + 50U);
+    assert(stream_ringbuf_available_frames() == 0U);
+
+    /* Overflow flag recovery drops frozen stale frames completely */
     while (stream_ringbuf_push_frame(dummy)) {
     }
     assert(stream_ringbuf_available_frames() == AAC_RINGBUF_CAPACITY_FRAMES);
-    stream_ringbuf_prepare_mdat_access(AAC_GROUP_SECTORS + 2U, 1800U);
-    assert(stream_ringbuf_available_frames() == AAC_LATENCY_TRIM_TARGET_FRAMES);
+    stream_ringbuf_prepare_mdat_access(AAC_GROUP_SECTORS + 102U, 3400U);
+    assert(stream_ringbuf_available_frames() == 0U);
 
     stream_stats_t st;
     stream_ringbuf_get_stats(&st);
     assert(st.overflow_drops == 1U);
-    assert(st.latency_trims >= 3U);
+    assert(st.latency_trims >= 4U);
 
-    printf("      PASS: Lazy group cache (1,1,0,1,0,1,0), trim, idle flush & overflow recovery verified.\n");
+    printf("      PASS: Lazy group cache (1,1,0,1,0,1,0), trim, chunked pause, seek, idle & overflow recovery verified.\n");
 }
 
 static void test_fat32_and_vfat_geometry(void) {
