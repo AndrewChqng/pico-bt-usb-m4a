@@ -38,9 +38,9 @@
 #define AAC_LATENCY_TRIM_HIGH_FRAMES    20U     /* Trim queue when buffered depth exceeds ~464 ms */
 #define AAC_LATENCY_TRIM_TARGET_FRAMES  6U      /* Target depth after trim (~139 ms) */
 #define AAC_HOST_IDLE_FLUSH_MS          500U    /* Flush stale buffer after host read pause */
-#define USB_FRAME_WAIT_STREAMING_MS     32U     /* Wait per missing frame during active BT streaming */
+#define USB_FRAME_WAIT_STREAMING_MS     90U     /* Absorb phone BT RF burst jitter during active streaming */
 #define USB_FRAME_WAIT_IDLE_MS          22U     /* Pace silent reads near ~1x real-time when idle */
-#define USB_MAX_CBW_WAIT_MS             650U    /* Cap cumulative wait per SCSI READ(10) CBW */
+#define USB_MAX_CBW_WAIT_MS             900U    /* Cap cumulative wait per SCSI READ(10) CBW */
 
 /* Virtual Disk Sector & FAT32 Cluster Geometry */
 #define DISK_SECTOR_BYTES               512U
