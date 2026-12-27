@@ -4,18 +4,30 @@
 /* Port related features */
 #define HAVE_EMBEDDED_TIME_MS
 #define HAVE_ASSERT
+#define ENABLE_LOG_ERROR
 #define ENABLE_PRINTF_HEXDUMP
+#define ENABLE_SOFTWARE_AES128
 
 /* Bluetooth Classic features */
 #define ENABLE_CLASSIC
 #define ENABLE_L2CAP_ENHANCED_RETRANSMISSION_MODE
 #define ENABLE_GOEP_L2CAP
 
-/* BTstack buffer & connection configuration */
+/* Bound L2CAP MTU to 916 bytes so single-frame RTP+LATM+AAC fits inside 896B raw AAC */
 #define HCI_OUTGOING_PRE_BUFFER_SIZE                4
-#define HCI_ACL_PAYLOAD_SIZE                        (1021 + 4)
+#define HCI_ACL_PAYLOAD_SIZE                        (916 + 4)
 #define HCI_ACL_CHUNK_SIZE_ALIGNMENT                4
 
+/* Limit controller/host ACL buffers to prevent CYW43439 shared PIO-SPI bus overruns */
+#define MAX_NR_CONTROLLER_ACL_BUFFERS               3
+#define MAX_NR_CONTROLLER_SCO_PACKETS               3
+#define ENABLE_HCI_CONTROLLER_TO_HOST_FLOW_CONTROL
+#define HCI_HOST_ACL_PACKET_LEN                     1024
+#define HCI_HOST_ACL_PACKET_NUM                     3
+#define HCI_HOST_SCO_PACKET_LEN                     120
+#define HCI_HOST_SCO_PACKET_NUM                     3
+
+/* BTstack pool sizing */
 #define MAX_NR_AVDTP_CONNECTIONS                    2
 #define MAX_NR_AVDTP_STREAM_ENDPOINTS               2
 #define MAX_NR_AVRCP_CONNECTIONS                    2

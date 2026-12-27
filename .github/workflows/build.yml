@@ -9,15 +9,15 @@ on:
 
 jobs:
   host-tests:
-    name: Host Verification Suite (LATM + M4A + FAT32 + FFmpeg)
+    name: Host Verification Suite (LATM + M4A + FAT32 + FFmpeg + FAAD2)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install FFmpeg
+      - name: Install Verification Tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends ffmpeg
+          sudo apt-get install -y --no-install-recommends ffmpeg faad dosfstools mtools
 
       - name: Build and Run Host Test Suite
         run: |

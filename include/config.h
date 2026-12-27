@@ -6,55 +6,70 @@
 /*
  * Target Head Unit Specification (Suzuki 84MS0-14E):
  * - USB 1.1/2.0 Full Speed Mass Storage Class (FAT12/16/32, VFAT)
- * - AAC (.m4a): 16k - 320 kbps, 32 / 44.1 / 48 kHz
+ * - AAC (.m4a): ABR/CBR 16k - 320 kbps, 32 / 44.1 / 48 kHz
  */
 
 /* Bluetooth Device Configuration */
 #define BT_DEVICE_NAME                  "Pico-USB-Audio"
-#define BT_RECONNECT_INTERVAL_MS        5000U
+#define BT_STATUS_TIMER_MS              200U
+#define BT_MAX_RECONNECT_ATTEMPTS       6U
+#define BT_AVRCP_AUTO_PLAY_ON_USB_READ  1
 
 /* Audio & AAC-LC Stream Parameters */
 #define AAC_SAMPLE_RATE                 44100U
 #define AAC_CHANNELS                    2U
 #define AAC_SAMPLES_PER_FRAME           1024U
 /* Fixed MP4 sample size in bytes:
- * 768 bytes/frame @ 44.1 kHz (1024 samples/frame) = 264,600 bps (264.6 kbps),
- * safely below the 320 kbps hardware ceiling while fitting 224 kbps A2DP AAC frames.
- * Every 2 frames (1536 bytes) align exactly to 3 x 512-byte USB sectors.
+ * 896 bytes/frame @ 44.1 kHz (1024 samples/frame) = 308,700 bps (308.7 kbps),
+ * strictly below the 320 kbps hardware ceiling while fitting 256 kbps VBR iOS/Android
+ * A2DP AAC frames (including transient peaks up to ~879 bytes).
+ * Every 4 frames (3584 bytes) align exactly to 7 x 512-byte USB sectors.
  */
-#define AAC_FIXED_FRAME_BYTES           768U
-#define AAC_MAX_A2DP_BITRATE            224000U
+#define AAC_FIXED_FRAME_BYTES           896U
+#define AAC_MAX_A2DP_BITRATE            256000U
 
-/* Ring Buffer & USB Read Pacing */
-#define AAC_RINGBUF_CAPACITY_FRAMES     64U     /* 64 * 768B = 48 KB (~1.48s max buffer) */
-#define USB_READ_PACING_WAIT_MS         28U     /* Max wait for live BT frame before emitting silence */
+/* Sector-to-Frame Group Alignment (4 frames = 7 sectors = 3584 bytes) */
+#define AAC_GROUP_FRAMES                4U
+#define AAC_GROUP_SECTORS               7U
+#define AAC_GROUP_BYTES                 (AAC_GROUP_FRAMES * AAC_FIXED_FRAME_BYTES)
 
-/* Virtual MP4 (.m4a) Container Layout */
-#define M4A_HEADER_BYTES                4096U   /* 8 sectors (1 cluster): [ftyp][moov][free][mdat hdr] */
-#define M4A_HEADER_SECTORS              (M4A_HEADER_BYTES / 512U)
-#define M4A_TOTAL_FRAMES                2700000U /* ~17h 24m 53.9s; mdat payload = 2,073,600,000 bytes (< 2 GiB) */
+/* Ring Buffer, Latency Trimming & USB Read Pacing */
+#define AAC_RINGBUF_CAPACITY_FRAMES     64U     /* Power of 2: 64 * 896B = 56 KB (~1.49s max buffer) */
+#define AAC_LATENCY_TRIM_HIGH_FRAMES    20U     /* Trim queue when buffered depth exceeds ~464 ms */
+#define AAC_LATENCY_TRIM_TARGET_FRAMES  6U      /* Target depth after trim (~139 ms) */
+#define AAC_HOST_IDLE_FLUSH_MS          500U    /* Flush stale buffer after host read pause */
+#define USB_FRAME_WAIT_STREAMING_MS     32U     /* Wait per missing frame during active BT streaming */
+#define USB_FRAME_WAIT_IDLE_MS          22U     /* Pace silent reads near ~1x real-time when idle */
+#define USB_MAX_CBW_WAIT_MS             650U    /* Cap cumulative wait per SCSI READ(10) CBW */
+
+/* Virtual Disk Sector & FAT32 Cluster Geometry */
+#define DISK_SECTOR_BYTES               512U
+#define FAT32_SECTORS_PER_CLUSTER       8U      /* 4096 bytes per cluster */
+
+/* Virtual MP4 (.m4a) Container Layout (~2 hours, explicit sample_size=0 stsz table) */
+#define M4A_TOTAL_FRAMES                310272U /* 2424 * 128 frames = 2h 00m 04.7s */
+#define M4A_HEADER_BYTES                1245184U /* 304 clusters (2432 sectors): ftyp+moov(stsz)+free+mdat hdr */
+#define M4A_HEADER_SECTORS              (M4A_HEADER_BYTES / DISK_SECTOR_BYTES)
 #define M4A_MDAT_PAYLOAD_BYTES          ((uint32_t)M4A_TOTAL_FRAMES * AAC_FIXED_FRAME_BYTES)
 #define M4A_MDAT_BOX_BYTES              (8U + M4A_MDAT_PAYLOAD_BYTES)
 #define M4A_FILE_TOTAL_BYTES            (M4A_HEADER_BYTES + M4A_MDAT_PAYLOAD_BYTES)
-#define M4A_FILE_TOTAL_SECTORS          (M4A_FILE_TOTAL_BYTES / 512U)
-#define M4A_FILE_TOTAL_CLUSTERS         (M4A_FILE_TOTAL_SECTORS / 8U)
+#define M4A_FILE_TOTAL_SECTORS          (M4A_FILE_TOTAL_BYTES / DISK_SECTOR_BYTES)
+#define M4A_FILE_TOTAL_CLUSTERS         (M4A_FILE_TOTAL_SECTORS / FAT32_SECTORS_PER_CLUSTER)
 
-/* Virtual FAT32 Disk Layout (512-byte sectors, 8 sectors / 4096 bytes per cluster) */
-#define DISK_SECTOR_BYTES               512U
-#define FAT32_SECTORS_PER_CLUSTER       8U
+/* Virtual FAT32 Disk Layout (512 MiB data area, 4096 bytes per cluster) */
 #define FAT32_PARTITION_START_LBA       64U
 #define FAT32_RESERVED_SECTORS          32U
 #define FAT32_NUM_FATS                  2U
-#define FAT32_TOTAL_CLUSTERS            512000U /* >= 65525 required for FAT32; covers 506,251 file clusters */
-/* Each FAT sector holds 128 32-bit entries; 512,008 entries / 128 = 4001 sectors per FAT */
-#define FAT32_SECTORS_PER_FAT           4008U
+#define FAT32_TOTAL_CLUSTERS            131072U /* >= 65525 required for FAT32 */
+/* Each FAT sector holds 128 32-bit entries; 132,096 >= 131,074 entries */
+#define FAT32_SECTORS_PER_FAT           1032U
 #define FAT32_FAT1_START_LBA            (FAT32_PARTITION_START_LBA + FAT32_RESERVED_SECTORS)
 #define FAT32_FAT2_START_LBA            (FAT32_FAT1_START_LBA + FAT32_SECTORS_PER_FAT)
 #define FAT32_DATA_START_LBA            (FAT32_FAT2_START_LBA + FAT32_SECTORS_PER_FAT)
 
 /* Cluster assignments:
  * Cluster 2: Root Directory (8 sectors)
- * Cluster 3 .. (3 + M4A_FILE_TOTAL_CLUSTERS - 1): BT_AUDIO.M4A
+ * Cluster 3 .. (3 + M4A_FILE_TOTAL_CLUSTERS - 1): BT_Audio.m4a (8.3: BT_AUDIO.M4A)
  */
 #define FAT32_ROOT_DIR_CLUSTER          2U
 #define FAT32_FILE_FIRST_CLUSTER        3U
@@ -67,5 +82,25 @@
 
 #define FAT32_PARTITION_TOTAL_SECTORS   (FAT32_RESERVED_SECTORS + (FAT32_NUM_FATS * FAT32_SECTORS_PER_FAT) + (FAT32_TOTAL_CLUSTERS * FAT32_SECTORS_PER_CLUSTER))
 #define DISK_TOTAL_SECTORS              (FAT32_PARTITION_START_LBA + FAT32_PARTITION_TOTAL_SECTORS)
+
+/* Compile-time geometry and invariant assertions */
+_Static_assert((AAC_RINGBUF_CAPACITY_FRAMES & (AAC_RINGBUF_CAPACITY_FRAMES - 1U)) == 0U,
+               "AAC_RINGBUF_CAPACITY_FRAMES must be a power of 2");
+_Static_assert(AAC_GROUP_FRAMES * AAC_FIXED_FRAME_BYTES == AAC_GROUP_SECTORS * DISK_SECTOR_BYTES,
+               "AAC frame group must align exactly to USB disk sectors");
+_Static_assert((M4A_HEADER_BYTES % (DISK_SECTOR_BYTES * FAT32_SECTORS_PER_CLUSTER)) == 0U,
+               "M4A_HEADER_BYTES must be cluster-aligned");
+_Static_assert((M4A_MDAT_PAYLOAD_BYTES % (DISK_SECTOR_BYTES * FAT32_SECTORS_PER_CLUSTER)) == 0U,
+               "M4A_MDAT_PAYLOAD_BYTES must be cluster-aligned");
+_Static_assert(M4A_FILE_TOTAL_BYTES < 0x7FFFFFFFU,
+               "M4A_FILE_TOTAL_BYTES must stay below signed 32-bit offset limit");
+_Static_assert(FAT32_TOTAL_CLUSTERS >= 65525U,
+               "FAT32 requires at least 65525 data clusters");
+_Static_assert(FAT32_FILE_LAST_CLUSTER < (FAT32_TOTAL_CLUSTERS + 2U),
+               "Virtual M4A file must fit within FAT32 data clusters");
+_Static_assert((FAT32_SECTORS_PER_FAT * 128U) >= (FAT32_TOTAL_CLUSTERS + 2U),
+               "FAT must have enough entries for all data clusters");
+_Static_assert(((AAC_FIXED_FRAME_BYTES * 8U * AAC_SAMPLE_RATE) / AAC_SAMPLES_PER_FRAME) <= 320000U,
+               "Container bitrate must not exceed 320 kbps head-unit limit");
 
 #endif /* PICO_BT_USB_M4A_CONFIG_H */

@@ -17,6 +17,14 @@ if(BUILD_HOST_TESTS)
     target_include_directories(test_suite PRIVATE include)
     target_compile_options(test_suite PRIVATE -Wall -Wextra -Werror -O2)
 
+    add_executable(gen_sample_m4a
+        tools/gen_sample_m4a.c
+        src/aac_latm.c
+        src/m4a_container.c
+    )
+    target_include_directories(gen_sample_m4a PRIVATE include)
+    target_compile_options(gen_sample_m4a PRIVATE -Wall -Wextra -Werror -O2)
+
     add_test(NAME verify_latm_m4a_fat32 COMMAND test_suite)
 else()
     set(PICO_BOARD pico_w CACHE STRING "Board type")
@@ -47,6 +55,7 @@ else()
         pico_stdlib
         pico_multicore
         pico_flash
+        pico_sync
         pico_unique_id
         pico_btstack_classic
         pico_btstack_cyw43

@@ -78,6 +78,11 @@ uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
     } else {
         if (index == 3 && serial_str[0] == '\0') {
             pico_get_unique_board_id_string(serial_str, sizeof(serial_str));
+            for (size_t i = 0; serial_str[i] != '\0'; i++) {
+                if (serial_str[i] >= 'a' && serial_str[i] <= 'f') {
+                    serial_str[i] = (char)(serial_str[i] - ('a' - 'A'));
+                }
+            }
         }
         if (!(index < sizeof(string_desc_arr) / sizeof(string_desc_arr[0]))) {
             return NULL;
