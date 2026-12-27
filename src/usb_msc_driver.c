@@ -16,13 +16,14 @@
 #define SCSI_CMD_MODE_SENSE_10          0x5AU
 #endif
 
-static bool            g_ejected             = false;
-static bool            g_cbw_active          = false;
-static uint32_t        g_cbw_start_ms        = 0U;
-static bool            g_sector_deadline_set = false;
-static uint32_t        g_sector_wait_lba     = 0U;
-static uint32_t        g_sector_wait_off     = 0U;
-static absolute_time_t g_sector_deadline;
+static bool     g_ejected            = false;
+static bool     g_cbw_active         = false;
+static uint32_t g_cbw_start_ms       = 0U;
+static bool     g_sector_pending     = false;
+static uint32_t g_pending_lba        = 0U;
+static uint32_t g_pending_off        = 0U;
+static uint64_t g_sector_deadline_us = 0ULL;
+static uint64_t g_next_idle_frame_us = 0ULL;
 
 void tud_msc_inquiry_cb(uint8_t lun, uint8_t vendor_id[8],
                         uint8_t product_id[16], uint8_t product_rev[4]) {
@@ -115,36 +116,59 @@ int32_t tud_msc_read10_cb(uint8_t lun, uint32_t lba, uint32_t offset,
     /*
      * Non-blocking single-sector paced path for live BT_Audio.m4a mdat sectors:
      * returning 0 yields back to TinyUSB tud_task() so EP0 control transfers stay
-     * responsive while waiting for the next AAC frame (capped per CBW at 650 ms).
+     * responsive while pacing live frames (up to 160 ms per missing frame during
+     * active BT audio) and exact 1.000x real-time (23,220 us/frame) when idle.
+     * USB_MAX_CBW_WAIT_MS (4500 ms) lets full 120 KiB READ(10) CBWs (3.185 s)
+     * stream 100% live audio without mid-CBW silence dumps.
      */
-    uint32_t now_ms = to_ms_since_boot(get_absolute_time());
+    uint64_t now_us = time_us_64();
+    uint32_t now_ms = (uint32_t)(now_us / 1000ULL);
     if (!g_cbw_active) {
-        g_cbw_active          = true;
-        g_cbw_start_ms        = now_ms;
-        g_sector_deadline_set = false;
+        g_cbw_active     = true;
+        g_cbw_start_ms   = now_ms;
+        g_sector_pending = false;
     }
 
     uint32_t mdat_sector_idx = cur_lba - FAT32_MDAT_PAYLOAD_START_LBA;
-    if (!g_sector_deadline_set || g_sector_wait_lba != cur_lba || g_sector_wait_off != cur_off) {
+    if (!g_sector_pending || g_pending_lba != cur_lba || g_pending_off != cur_off) {
         stream_ringbuf_prepare_mdat_access(mdat_sector_idx, now_ms);
-        uint32_t wait_ms = bt_a2dp_is_streaming() ? USB_FRAME_WAIT_STREAMING_MS : USB_FRAME_WAIT_IDLE_MS;
-        g_sector_deadline     = make_timeout_time_ms(wait_ms);
-        g_sector_wait_lba     = cur_lba;
-        g_sector_wait_off     = cur_off;
-        g_sector_deadline_set = true;
+        uint32_t needed = stream_ringbuf_frames_needed_for_sector(mdat_sector_idx);
+
+        if (needed == 0U) {
+            g_sector_deadline_us = now_us;
+        } else if (bt_a2dp_is_active_audio(now_ms)) {
+            g_sector_deadline_us = now_us +
+                (uint64_t)needed * (uint64_t)USB_FRAME_WAIT_STREAMING_MS * 1000ULL;
+            g_next_idle_frame_us = now_us + (uint64_t)USB_FRAME_WAIT_IDLE_US;
+        } else {
+            if (g_next_idle_frame_us < now_us ||
+                (g_next_idle_frame_us - now_us) > 250000ULL) {
+                g_next_idle_frame_us = now_us;
+            }
+            g_next_idle_frame_us += (uint64_t)needed * (uint64_t)USB_FRAME_WAIT_IDLE_US;
+            g_sector_deadline_us = g_next_idle_frame_us;
+        }
+
+        g_sector_pending = true;
+        g_pending_lba    = cur_lba;
+        g_pending_off    = cur_off;
     }
 
-    uint32_t needed = stream_ringbuf_frames_needed_for_sector(mdat_sector_idx);
-    uint32_t cbw_elapsed_ms = (uint32_t)(now_ms - g_cbw_start_ms);
-    bool have_frames = (needed == 0U) || (stream_ringbuf_available_frames() >= needed);
-    bool timed_out   = time_reached(g_sector_deadline) || (cbw_elapsed_ms >= USB_MAX_CBW_WAIT_MS);
+    uint32_t needed          = stream_ringbuf_frames_needed_for_sector(mdat_sector_idx);
+    bool     have_frames     = (needed == 0U) || (stream_ringbuf_available_frames() >= needed);
+    bool     cbw_cap_reached = ((uint32_t)(now_ms - g_cbw_start_ms) >= USB_MAX_CBW_WAIT_MS);
+    bool     timed_out       = (now_us >= g_sector_deadline_us) || cbw_cap_reached;
 
     if (!have_frames && !timed_out) {
         busy_wait_us_32(150U);
         return 0;
     }
 
-    g_sector_deadline_set = false;
+    if (have_frames) {
+        g_next_idle_frame_us = now_us + (uint64_t)USB_FRAME_WAIT_IDLE_US;
+    }
+
+    g_sector_pending = false;
 
     uint32_t chunk = DISK_SECTOR_BYTES - cur_off;
     if (chunk > bufsize) {
@@ -156,8 +180,8 @@ int32_t tud_msc_read10_cb(uint8_t lun, uint32_t lba, uint32_t offset,
 
 void tud_msc_read10_complete_cb(uint8_t lun) {
     (void)lun;
-    g_cbw_active          = false;
-    g_sector_deadline_set = false;
+    g_cbw_active     = false;
+    g_sector_pending = false;
 }
 
 int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset,

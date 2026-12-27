@@ -25,11 +25,11 @@ Raspberry Pi Pico W / WH firmware that receives Bluetooth Classic A2DP audio (`A
 
 2. **Zero-RAM Procedural Explicit-`stsz` `.m4a` & `FAT32` Synthesis**
    - [`src/m4a_container.c`](src/m4a_container.c) uses a compact `< 1 KB` `m4a_layout_t` descriptor to slice `[ftyp][moov (explicit sample_size=0 stsz + standard esds + udta/meta/ilst)][free][8B mdat hdr]` across the first `1,245,184` bytes (`304` clusters).
-   - Every `4` AAC frames (`4 × 896 = 3584` bytes) align to exactly `7` USB `512`-byte sectors. [`src/stream_ringbuf.c`](src/stream_ringbuf.c) implements a power-of-2 lock-free SPSC ring buffer (`64` frames), a lazy 4-slot 7-sector group cache (`frame_loaded_mask`), high-water latency trimming (`> 20` → `6` frames), overflow recovery, and `> 500 ms` idle flush.
+   - Every `4` AAC frames (`4 × 896 = 3584` bytes) align to exactly `7` USB `512`-byte sectors. [`src/stream_ringbuf.c`](src/stream_ringbuf.c) implements a power-of-2 lock-free SPSC ring buffer (`64` frames), a lazy 4-slot 7-sector group cache (`frame_loaded_mask`), high-water latency trimming (`> 10` → `3` frames), overflow recovery, and `> 350 ms` idle flush.
    - [`src/fat32_virtual.c`](src/fat32_virtual.c) exposes a `512 MiB` read-only FAT32 partition with valid MBR CHS/LBA fields and a VFAT long filename entry (`BT_Audio.m4a`) paired with `BT_AUDIO.M4A`.
 
 3. **Non-Blocking Single-Sector USB MSC Pacing (Core 1)**
-   - [`src/usb_msc_driver.c`](src/usb_msc_driver.c) serves header/metadata sectors at full USB speed and paces live `mdat` reads one `512`-byte sector at a time, returning `0` to TinyUSB while waiting so `EP0` stays responsive (up to `32 ms` streaming / `22 ms` idle per missing frame, capped at `650 ms` per SCSI `READ(10)` CBW).
+   - [`src/usb_msc_driver.c`](src/usb_msc_driver.c) serves header/metadata sectors at full USB speed and paces live `mdat` reads one `512`-byte sector at a time, returning `0` to TinyUSB while waiting so `EP0` stays responsive (up to `160 ms` per missing frame during active BT RTP audio, exact `1.000×` `23,220 µs`/frame when idle, capped at `4500 ms` per SCSI `READ(10)` CBW so full `120 KiB` host reads never dump mid-CBW silence).
    - Core 1 completes `flash_safe_execute_core_init()` and signals Core 0 via a `semaphore_t` before BTstack TLV flash storage initializes.
 
 4. **Pairing, Auto-Play, LED Status & UART Diagnostics**
@@ -69,7 +69,10 @@ ctest --test-dir build-tests --output-on-failure -V
    ```
    Copy `BT_Audio.m4a` to a normal FAT32 USB flash drive and confirm the car stereo detects, displays title `"Bluetooth Audio"`, and plays it without errors.
 2. **Flash Firmware**: Copy `pico_bt_usb_m4a.uf2` from GitHub Actions artifacts (or local build) onto the Pico WH in `BOOTSEL` mode.
-3. **PC Bench Test**: Plug the Pico WH into a PC. Confirm a read-only `PICO_BTAUD` FAT32 volume mounts with `BT_Audio.m4a` (`~266 MiB`). Pair a phone to `Pico-USB-Audio`, play audio, and open `BT_Audio.m4a` in VLC/MPV/FFplay to verify live streaming.
+3. **PC Bench Test**: Plug the Pico WH into a PC. Confirm a read-only `PICO_BTAUD` FAT32 volume mounts with `BT_Audio.m4a` (`~266 MiB`). Pair a phone to `Pico-USB-Audio`, play audio, and test with low player buffering (Linux defaults to `read_ahead_kb=256`, which adds ~6.6 s of kernel prefetch on buffered players):
+   ```bash
+   mpv --cache=no --demuxer-max-bytes=16384 --audio-buffer=0.05 /run/media/$USER/PICO_BTAUD/BT_Audio.m4a
+   ```
 4. **UART Telemetry (Optional)**: Wire a 3.3 V USB-UART adapter to `GP0` (Pico TX → adapter RX) and `GND` at `115200` baud to inspect `[BT]`, `[AVRCP]`, and `[STAT]` logs (`sil`, `ovf`, `trim`, `ovsz`, `err`).
 5. **Car Stereo Test**: Start at low volume. Confirm the stereo mounts `BT_Audio.m4a` within a couple of seconds, begins playing silence/live audio, and switches cleanly to Bluetooth playback when the phone streams.
 

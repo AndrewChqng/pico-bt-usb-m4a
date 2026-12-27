@@ -14,6 +14,7 @@
 #define BT_STATUS_TIMER_MS              200U
 #define BT_MAX_RECONNECT_ATTEMPTS       6U
 #define BT_AVRCP_AUTO_PLAY_ON_USB_READ  1
+#define BT_ACTIVE_AUDIO_TIMEOUT_MS      300U    /* Treat BT as streaming while RTP frames arrived recently */
 
 /* Audio & AAC-LC Stream Parameters */
 #define AAC_SAMPLE_RATE                 44100U
@@ -35,12 +36,12 @@
 
 /* Ring Buffer, Latency Trimming & USB Read Pacing */
 #define AAC_RINGBUF_CAPACITY_FRAMES     64U     /* Power of 2: 64 * 896B = 56 KB (~1.49s max buffer) */
-#define AAC_LATENCY_TRIM_HIGH_FRAMES    20U     /* Trim queue when buffered depth exceeds ~464 ms */
-#define AAC_LATENCY_TRIM_TARGET_FRAMES  6U      /* Target depth after trim (~139 ms) */
-#define AAC_HOST_IDLE_FLUSH_MS          500U    /* Flush stale buffer after host read pause */
-#define USB_FRAME_WAIT_STREAMING_MS     90U     /* Absorb phone BT RF burst jitter during active streaming */
-#define USB_FRAME_WAIT_IDLE_MS          22U     /* Pace silent reads near ~1x real-time when idle */
-#define USB_MAX_CBW_WAIT_MS             900U    /* Cap cumulative wait per SCSI READ(10) CBW */
+#define AAC_LATENCY_TRIM_HIGH_FRAMES    10U     /* Trim queue when buffered depth exceeds ~232 ms */
+#define AAC_LATENCY_TRIM_TARGET_FRAMES  3U      /* Target depth after trim (~70 ms jitter cushion) */
+#define AAC_HOST_IDLE_FLUSH_MS          350U    /* Flush stale buffer after host read pause */
+#define USB_FRAME_WAIT_STREAMING_MS     160U    /* Absorb phone BT RF burst jitter during active streaming */
+#define USB_FRAME_WAIT_IDLE_US          23220U  /* Exact 1.000x real-time pacing (1024 / 44100 s) when idle */
+#define USB_MAX_CBW_WAIT_MS             4500U   /* Allow full 120 KiB READ(10) CBW (3.185 s) without silence cutoff */
 
 /* Virtual Disk Sector & FAT32 Cluster Geometry */
 #define DISK_SECTOR_BYTES               512U

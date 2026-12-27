@@ -22,9 +22,11 @@ static aac_latm_ctx_t g_latm_ctx;
 static uint16_t  g_a2dp_cid             = 0U;
 static uint16_t  g_avrcp_cid            = 0U;
 static uint8_t   g_local_seid           = 0U;
-static bool      g_connected            = false;
-static bool      g_streaming            = false;
-static bool      g_autoplay_sent        = false;
+static volatile uint8_t  g_connected          = 0U;
+static volatile uint8_t  g_streaming          = 0U;
+static volatile uint32_t g_has_rtp_frame      = 0U;
+static volatile uint32_t g_last_rtp_frame_ms  = 0U;
+static bool              g_autoplay_sent      = false;
 static bool      g_led_state            = false;
 
 static bool      g_has_last_bonded      = false;
@@ -60,11 +62,22 @@ static uint8_t g_media_aac_codec_capabilities[6] = {
 static uint8_t g_media_aac_codec_configuration[6];
 
 bool bt_a2dp_is_connected(void) {
-    return g_connected;
+    return __atomic_load_n(&g_connected, __ATOMIC_ACQUIRE) != 0U;
 }
 
 bool bt_a2dp_is_streaming(void) {
-    return g_streaming;
+    return __atomic_load_n(&g_streaming, __ATOMIC_ACQUIRE) != 0U;
+}
+
+bool bt_a2dp_is_active_audio(uint32_t now_ms) {
+    if (__atomic_load_n(&g_streaming, __ATOMIC_ACQUIRE) == 0U) {
+        return false;
+    }
+    if (__atomic_load_n(&g_has_rtp_frame, __ATOMIC_ACQUIRE) == 0U) {
+        return false;
+    }
+    uint32_t last_ms = __atomic_load_n(&g_last_rtp_frame_ms, __ATOMIC_ACQUIRE);
+    return (uint32_t)(now_ms - last_ms) < BT_ACTIVE_AUDIO_TIMEOUT_MS;
 }
 
 static void find_last_bonded_device(void) {
@@ -180,6 +193,8 @@ static void on_latm_aac_frame(const uint8_t frame[AAC_FIXED_FRAME_BYTES],
                               void *user_data) {
     (void)raw_len;
     (void)user_data;
+    __atomic_store_n(&g_last_rtp_frame_ms, to_ms_since_boot(get_absolute_time()), __ATOMIC_RELEASE);
+    __atomic_store_n(&g_has_rtp_frame, 1U, __ATOMIC_RELEASE);
     (void)stream_ringbuf_push_frame(frame);
 }
 
@@ -206,7 +221,7 @@ static void a2dp_sink_packet_handler(uint8_t packet_type, uint16_t channel,
                 g_a2dp_cid = a2dp_subevent_signaling_connection_established_get_a2dp_cid(packet);
                 a2dp_subevent_signaling_connection_established_get_bd_addr(packet, g_last_bonded_addr);
                 g_has_last_bonded = true;
-                g_connected = true;
+                __atomic_store_n(&g_connected, 1U, __ATOMIC_RELEASE);
                 g_reconnect_in_progress = false;
                 g_reconnect_attempts = 0U;
                 g_autoplay_sent = false;
@@ -271,7 +286,7 @@ static void a2dp_sink_packet_handler(uint8_t packet_type, uint16_t channel,
             uint8_t status = a2dp_subevent_stream_established_get_status(packet);
             g_reconnect_in_progress = false;
             if (status == ERROR_CODE_SUCCESS) {
-                g_connected = true;
+                __atomic_store_n(&g_connected, 1U, __ATOMIC_RELEASE);
                 g_reconnect_attempts = 0U;
                 aac_latm_ctx_init(&g_latm_ctx);
                 printf("[BT] A2DP stream established\n");
@@ -282,23 +297,27 @@ static void a2dp_sink_packet_handler(uint8_t packet_type, uint16_t channel,
             break;
         }
         case A2DP_SUBEVENT_STREAM_STARTED:
-            g_streaming = true;
+            __atomic_store_n(&g_has_rtp_frame, 0U, __ATOMIC_RELEASE);
+            __atomic_store_n(&g_streaming, 1U, __ATOMIC_RELEASE);
             aac_latm_ctx_init(&g_latm_ctx);
             printf("[BT] A2DP stream started\n");
             break;
         case A2DP_SUBEVENT_STREAM_SUSPENDED:
         case A2DP_SUBEVENT_STREAM_STOPPED:
-            g_streaming = false;
+            __atomic_store_n(&g_streaming, 0U, __ATOMIC_RELEASE);
+            __atomic_store_n(&g_has_rtp_frame, 0U, __ATOMIC_RELEASE);
             printf("[BT] A2DP stream paused/stopped\n");
             break;
         case A2DP_SUBEVENT_STREAM_RELEASED:
-            g_streaming = false;
+            __atomic_store_n(&g_streaming, 0U, __ATOMIC_RELEASE);
+            __atomic_store_n(&g_has_rtp_frame, 0U, __ATOMIC_RELEASE);
             aac_latm_ctx_init(&g_latm_ctx);
             printf("[BT] A2DP stream released\n");
             break;
         case A2DP_SUBEVENT_SIGNALING_CONNECTION_RELEASED:
-            g_streaming = false;
-            g_connected = false;
+            __atomic_store_n(&g_streaming, 0U, __ATOMIC_RELEASE);
+            __atomic_store_n(&g_has_rtp_frame, 0U, __ATOMIC_RELEASE);
+            __atomic_store_n(&g_connected, 0U, __ATOMIC_RELEASE);
             g_a2dp_cid = 0U;
             g_avrcp_cid = 0U;
             g_autoplay_sent = false;

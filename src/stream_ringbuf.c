@@ -160,7 +160,7 @@ void stream_ringbuf_read_mdat_sector(uint32_t mdat_sector_idx,
 
     group_cache_entry_t *entry = &g_group_cache[cache_slot];
     if (!entry->valid || entry->group_idx != group_idx) {
-        if (phase == 0U && stream_ringbuf_available_frames() > AAC_LATENCY_TRIM_HIGH_FRAMES) {
+        if (stream_ringbuf_available_frames() > AAC_LATENCY_TRIM_HIGH_FRAMES) {
             trim_consumer_queue_to(AAC_LATENCY_TRIM_TARGET_FRAMES);
         }
         entry->valid = true;

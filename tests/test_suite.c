@@ -287,7 +287,7 @@ static void test_ringbuf_lazy_cache_and_trimming(void) {
     }
     assert(stream_ringbuf_available_frames() == 0U);
 
-    /* High-water latency trim (> 20 -> 6 frames on new group phase 0) */
+    /* High-water latency trim (> 10 -> 3 frames on new group) */
     uint8_t dummy[AAC_FIXED_FRAME_BYTES];
     memset(dummy, 0x11, sizeof(dummy));
     for (uint32_t i = 0; i < 25U; i++) {
@@ -297,14 +297,14 @@ static void test_ringbuf_lazy_cache_and_trimming(void) {
     stream_ringbuf_prepare_mdat_access(AAC_GROUP_SECTORS, 1100U);
     uint8_t sec[DISK_SECTOR_BYTES];
     stream_ringbuf_read_mdat_sector(AAC_GROUP_SECTORS, sec);
-    /* Trimmed to 6, then popped 1 frame for sector phase 0 -> 5 remaining */
+    /* Trimmed to target, then popped 1 frame for sector phase 0 */
     assert(stream_ringbuf_available_frames() == (AAC_LATENCY_TRIM_TARGET_FRAMES - 1U));
 
     /* Idle gap flush (> AAC_HOST_IDLE_FLUSH_MS) */
     for (uint32_t i = 0; i < 12U; i++) {
         assert(stream_ringbuf_push_frame(dummy));
     }
-    assert(stream_ringbuf_available_frames() == 17U);
+    assert(stream_ringbuf_available_frames() == (AAC_LATENCY_TRIM_TARGET_FRAMES - 1U + 12U));
     assert(stream_ringbuf_is_host_actively_reading(1200U));
     assert(!stream_ringbuf_is_host_actively_reading(1500U));
     stream_ringbuf_prepare_mdat_access(AAC_GROUP_SECTORS + 1U, 1100U + AAC_HOST_IDLE_FLUSH_MS + 50U);
