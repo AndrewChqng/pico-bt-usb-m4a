@@ -9,7 +9,9 @@
 #define ENABLE_SOFTWARE_AES128
 
 /* Bluetooth Classic features */
+#ifndef ENABLE_CLASSIC
 #define ENABLE_CLASSIC
+#endif
 #define ENABLE_L2CAP_ENHANCED_RETRANSMISSION_MODE
 #define ENABLE_GOEP_L2CAP
 
